@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MedEngineVR — исследование симуляции тела в реальном времени</title>
+<style>
+:root { --fg:#1b1f24; --muted:#57606a; --line:#d0d7de; --accent:#0b5cad; --bg:#ffffff; }
+* { box-sizing: border-box; }
+body { margin:0; background:#f6f8fa; color:var(--fg);
+       font: 16px/1.62 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 40px 28px 80px; background:var(--bg);
+       box-shadow: 0 0 0 1px var(--line); }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 18px; }
+h2 { font-size: 23px; margin: 42px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 26px 0 8px; }
+p, li { color: var(--fg); }
+strong { font-weight: 650; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0 22px; font-size: 14px; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 7px 9px; vertical-align: top; text-align: left; }
+th { background: #f0f3f6; font-weight: 600; }
+tr:nth-child(even) td { background: #fbfcfd; }
+code { background:#eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+pre { background:#0d1117; color:#e6edf3; padding:14px 16px; border-radius:8px; overflow-x:auto; }
+pre code { background:none; color:inherit; padding:0; }
+blockquote { margin: 14px 0; padding: 8px 16px; border-left: 4px solid var(--line); color: var(--muted); }
+img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; }
+hr { border:0; border-top:1px solid var(--line); margin: 32px 0; }
+</style></head>
+<body><main>
+<h1 id="vr-">Симуляция человеческого тела в реальном времени для VR-тренажёра: движки, статьи, лицензии и проверенный эксперимент</h1>
+<p><strong>Проект:</strong> MedEngineVR · <strong>Этап:</strong> исследование (код продукта не писался) · <strong>Дата:</strong> 27.11.2026</p>
+<p><strong>Машина для замеров:</strong> AMD Ryzen 7 8700F (8C/16T, 4.1 ГГц), 64 ГБ RAM, NVIDIA RTX 3060, Windows 11, MSVC 2022 17.14, CMake 4.x.</p>
+<blockquote>
+<p><strong>Важно:</strong> это десктопные замеры. Целевые платформы — standalone-шлем, ПК + тезеринг и облако;
+их бюджеты, число потоков и стоимость разобраны в <a href="VR_PLATFORM.md">VR_PLATFORM.md</a>.
+Матрица «движок × перчатки × исполнение» — в <a href="MATRIX.md">MATRIX.md</a>, разбор MuJoCo — в <a href="MUJOCO.md">MUJOCO.md</a>,
+регистрация как мед. ПО — в <a href="MEDPO.md">MEDPO.md</a>.</p>
+</blockquote>
+<hr />
+<h2 id="0">0. Короткий ответ</h2>
+<ol>
+<li><strong>Требование «30+ FPS» выполнимо с большим запасом, и это проверено, а не оценено.</strong> BioGears 8.2.0 на этой машине крутит физиологию в <strong>7,9 раза быстрее реального времени</strong>: 2,54 мс на шаг 0,02 с. При вызове «один шаг на кадр» это <strong>12,7 % бюджета кадра при 30, 72 и 90 FPS</strong> (доля одна и та же, потому что стоимость пропорциональна времени симуляции, а не числу кадров). См. §5.1.</li>
+<li><strong>Биомеханика тела стоит копейки.</strong> MuJoCo 4.0.1 на моделях с мышцами (рука 63 мышцы, торс 216, ноги 56) даёт <strong>0,04–0,08 мс на шаг</strong>, т.е. 13–25 кГц — <strong>менее 1 % кадра</strong>. См. §5.2.</li>
+<li><strong>Узкое место — не «тяжёлая физиология», а интеграция и лицензии.</strong> Ни один открытый движок не даёт одновременно физиологию, биомеханику и мягкие ткани. Нужен стек из 3–4 слоёв с разными частотами (§6).</li>
+<li><strong>Лицензионный фильтр проходят:</strong> BioGears и Pulse (Apache-2.0), MuJoCo, MyoSuite, OpenSim, Simbody (Apache-2.0), CHAI3D, PositionBasedDynamics (MIT), PhysX 5, Chrono, ArtiSynth (BSD). <strong>Отпадают:</strong> SOFA (LGPL-2.1), OpenCMISS (MPL/GPL/LGPL), HumMod (лицензии нет вовсе). См. §2–4.</li>
+<li><strong>Практический выбор на следующий этап:</strong> Pulse Physiology Engine как основная физиология (единственный с C#-API и Unity-путём) + MuJoCo для тела/рук + XPBD для тканей + перчатка как отдельная подсистема. BioGears — второй движок и источник валидированных сценариев.</li>
+<li><strong>Виброотклик на перчатку по BLE не может быть «100–200 Гц потоком»</strong> — минимальный интервал BLE-соединения 7,5 мс, реально 15–30 мс с джиттером. Правильная схема — <strong>события + локальный рендер огибающей на MCU</strong>; 1 кГц имеет смысл только для силовой отдачи по проводу. См. §7.</li>
+</ol>
+<hr />
+<h2 id="1">1. Что именно надо симулировать</h2>
+<p>«Симуляция человеческого тела» — это четыре разные задачи с разными требованиями. Их нельзя закрыть одним движком, и это главный вывод исследования.</p>
+<table>
+<thead>
+<tr>
+<th>Слой</th>
+<th>Что считает</th>
+<th>Нужная частота</th>
+<th>Почему такая</th>
+<th>Кандидаты</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Физиология</strong></td>
+<td>ССС, дыхание, фармакокинетика, анестезия, кровопотеря; витальные показатели</td>
+<td><strong>50 Гц</strong> внутри, публикация 10–20 Гц</td>
+<td>Медленные процессы; шаг 0,02 с задан моделью, а не рендером</td>
+<td>BioGears, Pulse</td>
+</tr>
+<tr>
+<td><strong>Биомеханика тела и рук</strong></td>
+<td>Поза, суставы, мышцы, контакт инструмента с рукой</td>
+<td><strong>90–240 Гц</strong></td>
+<td>Стабильность контакта и жёсткость при 1 кГц гаптике</td>
+<td>MuJoCo (+MyoSuite), Simbody, PhysX</td>
+</tr>
+<tr>
+<td><strong>Мягкие ткани</strong></td>
+<td>Деформация, резка, шов, прокол</td>
+<td><strong>60–120 Гц</strong> (солвер до 1–3 кГц)</td>
+<td>Нужна визуальная и тактильная достоверность</td>
+<td>XPBD (MIT), MuJoCo flex, собственный солвер</td>
+</tr>
+<tr>
+<td><strong>Гаптика</strong></td>
+<td>Сила/вибрация на пальцы</td>
+<td><strong>1 кГц</strong> (сила), 30–60 Гц (вибро)</td>
+<td>Устойчивость силового контакта; BLE-ограничение</td>
+<td>CHAI3D-подход, собственный proxy-солвер</td>
+</tr>
+<tr>
+<td><strong>Трекинг</strong></td>
+<td>Поза кисти и пальцев</td>
+<td>90–120 Гц</td>
+<td>Отдельная подсистема (камеры/инерциал/перчатка)</td>
+<td>OpenXR, Leap, Quest hand tracking</td>
+</tr>
+</tbody>
+</table>
+<p>Замечание про «захват движений — отдельная сфера»: это верно и с инженерной точки зрения. Трекинг даёт <strong>вход</strong> (позу), симуляция — <strong>состояние</strong>, гаптика — <strong>выход</strong>. Смешивать их в одном модуле нельзя: у них разная частота, разная надёжность и разные поставщики.</p>
+<hr />
+<h2 id="2">2. Лицензионный фильтр</h2>
+<p>Правило проекта: только permissive (MIT / Apache-2.0 / BSD-2 / BSD-3 / Zlib / MPL-2.0), без GPL/LGPL/AGPL.</p>
+<table>
+<thead>
+<tr>
+<th>Лицензия</th>
+<th>Можно в закрытом продукте</th>
+<th>Что требуется</th>
+<th>Примеры из обзора</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MIT</td>
+<td>да</td>
+<td>сохранить копирайт</td>
+<td>PositionBasedDynamics, LucidGloves</td>
+</tr>
+<tr>
+<td>Apache-2.0</td>
+<td>да</td>
+<td>сохранить NOTICE, патентная оговорка</td>
+<td>BioGears, Pulse, MuJoCo, OpenSim, Warp</td>
+</tr>
+<tr>
+<td>BSD-2/3</td>
+<td>да</td>
+<td>сохранить копирайт</td>
+<td>ArtiSynth, PhysX 5, Chrono, CHAI3D</td>
+</tr>
+<tr>
+<td>Zlib</td>
+<td>да</td>
+<td>сохранить копирайт</td>
+<td>Bullet</td>
+</tr>
+<tr>
+<td><strong>LGPL-2.1</strong></td>
+<td><strong>нет</strong> (для статической линковки и Unity-плагина)</td>
+<td>либо динамическая линковка + исходники LGPL-части, либо отказ</td>
+<td><strong>SOFA</strong>, SofaHapticAvatar</td>
+</tr>
+<tr>
+<td><strong>MPL-1.1 / GPL-2.0 / LGPL-2.1</strong></td>
+<td><strong>нет</strong></td>
+<td>—</td>
+<td><strong>OpenCMISS</strong></td>
+</tr>
+<tr>
+<td>Нет лицензии</td>
+<td><strong>нет</strong></td>
+<td>—</td>
+<td><strong>HumMod</strong> (у репозиториев <code>license=null</code>)</td>
+</tr>
+<tr>
+<td>Проприетарная EULA</td>
+<td>по EULA</td>
+<td>подписка/NDA</td>
+<td>HaptX (обязательная подписка), Unity Asset Store-ассеты</td>
+</tr>
+</tbody>
+</table>
+<p>Отдельно про Unity (важно для медицинского продукта):</p>
+<ul>
+<li><strong>Unity Personal</strong> разрешён, только пока выручка/финансирование &lt; 200 000 $ за 12 мес. Выше — нужен Pro (≈2 200 $/место/год). Runtime Fee отменён в сентябре 2024.</li>
+<li><strong>Pulse Unity Asset</strong> из Asset Store распространяется по стандартной EULA Asset Store, а не по Apache-2.0. Внутри движок Apache-2.0, обёртка лежит в открытом GitLab (<code>physiology/unity</code>), но для продукта надёжнее собирать из исходников движка, а не тащить ассет.</li>
+<li>Сертификацию медицинского ПО (MDR / IEC 62304) Unity не даёт — это ваша QMS.</li>
+</ul>
+<hr />
+<h2 id="3-whole-body">3. Движки физиологии (whole-body)</h2>
+<table>
+<thead>
+<tr>
+<th>Движок</th>
+<th>Лицензия (SPDX)</th>
+<th>Язык / API</th>
+<th>Реальное время</th>
+<th>Unity / C#</th>
+<th>Активность</th>
+<th>Вердикт</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Pulse Physiology Engine</strong> (Kitware)</td>
+<td><strong>Apache-2.0</strong></td>
+<td>C++17, C API, C# (<code>PulseCSharp</code>), protobuf</td>
+<td>5–10× real-time (FAQ), 10–15× на ноутбуке (Kitware)</td>
+<td><strong>да</strong>: Unity-ассет + открытая обёртка</td>
+<td>активен (релиз 4.4)</td>
+<td><strong>основной кандидат</strong></td>
+</tr>
+<tr>
+<td><strong>BioGears</strong> (<code>BioGearsEngine/core</code>)</td>
+<td><strong>Apache-2.0</strong></td>
+<td>C++, SWIG-шаблоны</td>
+<td><strong>7,9× — измерено нами</strong> (см. §5.1)</td>
+<td>нет ассета; UE4-плагин (2021)</td>
+<td>релиз 8.2.0 (дек. 2024), push янв. 2026</td>
+<td><strong>второй движок/валидация</strong></td>
+</tr>
+<tr>
+<td>HumMod</td>
+<td>нет лицензии</td>
+<td>C#/XML, редактор</td>
+<td>нет API реального времени</td>
+<td>нет</td>
+<td>легаси (2011–2014)</td>
+<td><strong>нельзя</strong></td>
+</tr>
+<tr>
+<td>PhysiCell</td>
+<td>BSD-3</td>
+<td>C++/XML</td>
+<td>нет (агентная модель тканей)</td>
+<td>нет</td>
+<td>активен</td>
+<td>не тот класс задач</td>
+</tr>
+<tr>
+<td>Chaste</td>
+<td>BSD-3</td>
+<td>C++ HPC</td>
+<td>нет (минуты на секунду)</td>
+<td>нет</td>
+<td>активен</td>
+<td>офлайн-валидация</td>
+</tr>
+<tr>
+<td>SimVascular</td>
+<td>BSD-подобная</td>
+<td>C++/Python, CFD</td>
+<td>нет (часы)</td>
+<td>нет</td>
+<td>активен</td>
+<td>источник анатомии/граничных условий</td>
+</tr>
+<tr>
+<td>OpenCMISS-Iron</td>
+<td>MPL-1.1 / GPL-2.0 / LGPL-2.1</td>
+<td>Fortran/C</td>
+<td>нет</td>
+<td>нет</td>
+<td>2024</td>
+<td><strong>нельзя</strong></td>
+</tr>
+<tr>
+<td>iMSTK</td>
+<td>Apache-2.0</td>
+<td>C++ + Unity-биндинг</td>
+<td>да (хирургическая механика)</td>
+<td>был биндинг</td>
+<td><strong>проект закрыт</strong></td>
+<td>только как референс</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Что важно понимать про «8× real-time».</strong> Это пропускная способность: 8 секунд физиологии за 1 секунду настенных часов, а не частота кадров. Внутри <code>AdvanceModelTime(dt)</code> дробится на шаг 0,02 с (50 Гц), один поток на пациента. Штатный паттерн интеграции с игрой описан в их wiki: движок в отдельном потоке, <code>AdvanceModelTime(0.1)</code> + <code>sleep(16 ms)</code>, мьютекс на движок.</p>
+<p><strong>Чего физиология не умеет:</strong> она не считает позу, руки, инструменты и ткани. Это отдельные слои. Именно поэтому «взять BioGears и получить VR-операцию» не получится — получится «взять BioGears и получить витальные показатели».</p>
+<hr />
+<h2 id="4">4. Движки биомеханики и мягких тканей</h2>
+<table>
+<thead>
+<tr>
+<th>Движок</th>
+<th>Лицензия (SPDX)</th>
+<th>Реальное время</th>
+<th>Unity / C#</th>
+<th>Роль в проекте</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>MuJoCo</strong></td>
+<td><strong>Apache-2.0</strong></td>
+<td>да, 10³–10⁴ шаг/с</td>
+<td><strong>официальный плагин</strong> (<code>unity/</code> в репозитории)</td>
+<td><strong>ядро биомеханики</strong></td>
+</tr>
+<tr>
+<td><strong>MyoSuite</strong> (модели + мышцы)</td>
+<td>Apache-2.0</td>
+<td>да (лёгкие модели)</td>
+<td>нет, Python</td>
+<td>источник моделей мышц</td>
+</tr>
+<tr>
+<td>OpenSim</td>
+<td>Apache-2.0</td>
+<td>нет (batch)</td>
+<td>нет офиц. C#</td>
+<td>офлайн-эталон биомеханики</td>
+</tr>
+<tr>
+<td>Simbody</td>
+<td>Apache-2.0</td>
+<td>да</td>
+<td>нет</td>
+<td>быстрый мультибоди без мышц</td>
+</tr>
+<tr>
+<td>Drake</td>
+<td>BSD-3</td>
+<td>да, тяжёлый</td>
+<td>нет</td>
+<td>избыточен</td>
+</tr>
+<tr>
+<td>Pinocchio</td>
+<td>BSD-2</td>
+<td>да, очень быстрый</td>
+<td>нет</td>
+<td>кинематика/динамика без мышц</td>
+</tr>
+<tr>
+<td>Project Chrono</td>
+<td>BSD-3</td>
+<td>да</td>
+<td>нет</td>
+<td>FE-модули, высокий порог входа</td>
+</tr>
+<tr>
+<td><strong>PhysX 5</strong></td>
+<td>BSD-3</td>
+<td>да, лучший в классе</td>
+<td>Unity использует PhysX, но не 5.x</td>
+<td>альтернатива MuJoCo</td>
+</tr>
+<tr>
+<td>Bullet</td>
+<td>Zlib</td>
+<td>да</td>
+<td>через обёртки</td>
+<td>слабые soft body</td>
+</tr>
+<tr>
+<td><strong>PositionBasedDynamics</strong></td>
+<td><strong>MIT</strong></td>
+<td>да (XPBD)</td>
+<td>нет</td>
+<td><strong>лучший permissive XPBD</strong></td>
+</tr>
+<tr>
+<td>SOFA</td>
+<td><strong>LGPL-2.1</strong></td>
+<td>да</td>
+<td>нет</td>
+<td><strong>исключён</strong></td>
+</tr>
+<tr>
+<td>ArtiSynth</td>
+<td>BSD-2 (по LICENSE)</td>
+<td>да (JVM)</td>
+<td>нет</td>
+<td>FEM+мышцы, Java-рантайм</td>
+</tr>
+<tr>
+<td>VegaFEM</td>
+<td>BSD-3</td>
+<td>да (haptics-модуль)</td>
+<td>нет</td>
+<td>не поддерживается</td>
+</tr>
+<tr>
+<td>NVIDIA Warp</td>
+<td>Apache-2.0</td>
+<td>да (GPU)</td>
+<td>нет</td>
+<td>GPU-солвер, свой мост</td>
+</tr>
+<tr>
+<td>Genesis</td>
+<td>Apache-2.0</td>
+<td>да (GPU)</td>
+<td>нет</td>
+<td>research-grade</td>
+</tr>
+<tr>
+<td>CHAI3D</td>
+<td>BSD-3 (по copyright.txt)</td>
+<td>да, 1 кГц</td>
+<td>нет</td>
+<td><strong>эталон гаптики</strong>, только как референс архитектуры</td>
+</tr>
+</tbody>
+</table>
+<p>Ключевая архитектурная мысль из этого списка: <strong>для перчатки с силовой отдачей никто не считает FEM на 1 кГц.</strong> Считают дешёвую proxy-модель контакта (сфера пальца против SDF инструмента + предвычисленная карта жёсткости), а «медленная правда» (XPBD/FEM на 60–120 Гц) обновляет её параметры.</p>
+<hr />
+<h2 id="5">5. Эксперимент: что реально запущено и измерено</h2>
+<h3 id="51-biogears-820">5.1 BioGears 8.2.0 — запуск и замер</h3>
+<p><strong>Как поставили без прав администратора.</strong> Официальный установщик <code>Biogears-8.2.0-win64-Release.exe</code> (10 МБ, NSIS) при тихом запуске требует UAC и был отменён. Payload распакован 7-Zip (<code>Type = Nsis</code>) в отдельный каталог: <code>bin/</code> (bg-cli, bg-scenario, <code>libbiogears.dll</code>, <code>xerces-c_3_2.dll</code>), <code>include/</code>, <code>lib/</code>, данные (<code>states/</code>, <code>patients/</code>, <code>Scenarios/</code>, <code>substances/</code>, <code>environments/</code>).</p>
+<p><strong>Сценарий:</strong> <code>Scenarios/AnesthesiaMachine/AnesthesiaInduction_Demo.xml</code> — индукция анестезии, 4 800 с модельного времени, один поток.</p>
+<table>
+<thead>
+<tr>
+<th>Метрика</th>
+<th>Значение</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Модельное время</td>
+<td>4 800 с (80 мин)</td>
+</tr>
+<tr>
+<td>Настенное время</td>
+<td>615 с</td>
+</tr>
+<tr>
+<td><strong>Real-time factor</strong></td>
+<td><strong>7,89×</strong> (min 5,81×, max 8,29× по 77 окнам)</td>
+</tr>
+<tr>
+<td><strong>Стоимость шага 0,02 с</strong></td>
+<td><strong>2,543 мс</strong> (p95 2,855 мс, max 3,444 мс)</td>
+</tr>
+<tr>
+<td>Устойчивая частота шагов</td>
+<td>393 шага/с</td>
+</tr>
+<tr>
+<td>Доля кадра 30 FPS</td>
+<td>4,24 мс = 12,7 %</td>
+</tr>
+<tr>
+<td>Доля кадра 72 FPS</td>
+<td>1,77 мс = 12,7 %</td>
+</tr>
+<tr>
+<td>Доля кадра 90 FPS</td>
+<td>1,41 мс = 12,7 %</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Скорость BioGears во времени" src="figures/biogears_rtf.png" /></p>
+<p>Просадка около 3 500–3 900 с — момент событий сценария (апноэ/брадипноэ, переключение режимов), т.е. физиология не «ровная»: в стрессовых эпизодах стоимость шага растёт примерно на 25 %. Это надо учитывать в бюджете (закладывать p95, а не среднее).</p>
+<p><strong>Практические находки (важнее самих цифр):</strong></p>
+<ol>
+<li><strong>Инициализация пациента — минуты, но загрузка готового состояния — 228 мс</strong> (замерено через C++ API: <code>LoadState("states/Male@0s.xml")</code>). Значит в VR пациент создаётся офлайн, а в приложении делается только <code>LoadState</code> — 228 мс прячутся за загрузочным экраном.</li>
+<li><strong>Бинарный SDK не компилируется, но исходники собираются</strong> — см. §5.1a.</li>
+<li><strong>Один поток на пациента.</strong> Несколько пациентов = несколько инстансов; асинхронная безопасность только в roadmap 8.4.</li>
+<li><strong>Публиковать наружу надо 5–10 витальных параметров на 10–20 Гц</strong>, а не весь CDM каждый кадр.</li>
+</ol>
+<h3 id="51a-c">5.1a Сборка из исходников и первый мост в C++</h3>
+<p>Гипотезу «BioGears не соберётся» проверяли до конца, а не по документации.</p>
+<p><strong>Инфраструктура (лежит в репозитории):</strong></p>
+<table>
+<thead>
+<tr>
+<th>Файл</th>
+<th>Что делает</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tools/vcpkg.json</code></td>
+<td>манифест зависимостей: <code>eigen3</code>, <code>xerces-c</code>, <code>dirent</code></td>
+</tr>
+<tr>
+<td><code>tools/get-xsd.ps1</code></td>
+<td>качает CodeSynthesis XSD 4.0.0 (в vcpkg его нет)</td>
+</tr>
+<tr>
+<td><code>tools/build-biogears.ps1</code></td>
+<td>полный цикл: vcpkg → XSD → CMake → <code>bg-cli</code></td>
+</tr>
+<tr>
+<td><code>docker/Dockerfile</code></td>
+<td>альтернатива без vcpkg (Ubuntu + <code>xsdcxx</code>), <strong>не проверялась</strong></td>
+</tr>
+<tr>
+<td><code>research/bench-biogears/bench.cpp</code></td>
+<td>мост-прототип: 120 строк C++, меряет шаг и <code>LoadState</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Что получилось:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Этап</th>
+<th>Время</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vcpkg install</code> (из бинарного кэша)</td>
+<td>2,1 мин</td>
+</tr>
+<tr>
+<td>CMake configure (VS 2022 + vcpkg + XSD)</td>
+<td>25 с</td>
+</tr>
+<tr>
+<td>Сборка <code>bg-cli</code> (8 ядер)</td>
+<td>~11 мин</td>
+</tr>
+<tr>
+<td>Компиляция моста <code>bench.cpp</code> (<code>cl /std:c++20</code>)</td>
+<td>~40 с</td>
+</tr>
+</tbody>
+</table>
+<p>Артефакты: <code>bg-cli.exe</code> 1,3 МБ, <code>libbiogears.dll</code> 5,1 МБ. Сгенерированных по XSD заголовков — 522 шт.</p>
+<p><strong>Мост работает:</strong> против релизных DLL 8.2.0 тот же <code>bench.cpp</code> даёт независимый от <code>bg-cli</code> замер:</p>
+<table>
+<thead>
+<tr>
+<th>Метрика (C++ API, 3 000 шагов)</th>
+<th>Значение</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LoadState</code></td>
+<td><strong>228 мс</strong></td>
+</tr>
+<tr>
+<td>Real-time factor</td>
+<td><strong>8,44×</strong></td>
+</tr>
+<tr>
+<td>мс/шаг</td>
+<td><strong>2,528</strong> (медиана 2,367, p95 3,609, max 7,030)</td>
+</tr>
+<tr>
+<td>Кадр 90 Гц</td>
+<td>1,404 мс = 12,7 %</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Важное предупреждение.</strong> Тот же harness против DLL, собранных из <strong>trunk</strong>, падает с <code>0xC0000374</code> (heap corruption) — то есть trunk-ветка для продукта непригодна, брать нужно тег <strong>8.2.0</strong>. Это ещё один аргумент в пользу Pulse, у которого релизный цикл стабильнее.</p>
+<p><strong>Вывод по гипотезе об использовании BioGears:</strong> она <strong>не отвергнута, но понижена</strong>.
+Технически всё возможно: сборка 15 минут, мост 120 строк, скорость 8,4× real-time, <code>LoadState</code> 228 мс.
+Цена — отсутствие C#-API (мост писать самому), vcpkg + XSD в тулчейне, нестабильный trunk и один поток на пациента.
+Для Unity это дороже, чем Pulse с готовым C#-слоем, поэтому BioGears остаётся <strong>вторым движком</strong> —
+источником валидированных сценариев (ожоги, кровопотеря, анестезия) и «второго мнения» при проверке физиологии.</p>
+<h3 id="52-mujoco-401">5.2 MuJoCo 4.0.1 + модели с мышцами</h3>
+<p>Модели — из пакета <code>myo_sim 0.2.5</code> (Apache-2.0) и репозитория MyoSuite; грузились напрямую через <code>mujoco</code>, без пакета <code>myosuite</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Модель</th>
+<th>nq</th>
+<th>Мышц (nu)</th>
+<th>мс/шаг</th>
+<th>Частота</th>
+<th>Доля кадра 90 Гц</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Кисть (myohand)</td>
+<td>37</td>
+<td>39</td>
+<td>0,041</td>
+<td>24 564 Гц</td>
+<td>0,4 %</td>
+</tr>
+<tr>
+<td>Ноги + таз</td>
+<td>30</td>
+<td>56</td>
+<td>0,057</td>
+<td>17 518 Гц</td>
+<td>0,5 %</td>
+</tr>
+<tr>
+<td>Торс</td>
+<td>18</td>
+<td>216</td>
+<td>0,064</td>
+<td>15 703 Гц</td>
+<td>0,6 %</td>
+</tr>
+<tr>
+<td>Рука (myoarm)</td>
+<td>38</td>
+<td>63</td>
+<td>0,077</td>
+<td>12 988 Гц</td>
+<td>0,7 %</td>
+</tr>
+<tr>
+<td>Локоть 2 DoF</td>
+<td>2</td>
+<td>6</td>
+<td>0,007</td>
+<td>142 214 Гц</td>
+<td>0,1 %</td>
+</tr>
+<tr>
+<td>Палец</td>
+<td>4</td>
+<td>5</td>
+<td>0,005</td>
+<td>186 843 Гц</td>
+<td>0,0 %</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Стоимость шага" src="figures/step_cost.png" /></p>
+<p><strong>Вывод:</strong> скелет с мышцами — не проблема. Даже с запасом на контакты, сцену и рендер слой тела можно держать на 240–500 Гц и всё равно остаться в пределах 1–2 % кадра. Бюджет съедят ткани, рендер и, главное, синхронизация.</p>
+<p>Оговорка: это «голый» <code>mj_step</code> без рендера, столкновений с инструментами и без Unity. Реальная сцена будет дороже, но запас в 100× это покрывает.</p>
+<h3 id="53-90-111">5.3 Сводный бюджет кадра 90 Гц (11,1 мс)</h3>
+<table>
+<thead>
+<tr>
+<th>Компонент</th>
+<th>Оценка</th>
+<th>Источник</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Физиология (1 шаг на кадр)</td>
+<td>1,4 мс</td>
+<td>измерено (§5.1)</td>
+</tr>
+<tr>
+<td>Биомеханика тела/рук (1–2 шага)</td>
+<td>0,1–0,2 мс</td>
+<td>измерено (§5.2)</td>
+</tr>
+<tr>
+<td>Мягкие ткани, 10–20 тыс. вершин XPBD</td>
+<td>3–5 мс</td>
+<td>оценки + литература (171 FPS на 29 754 вершинах, 0,354 мс/шаг солвера)</td>
+</tr>
+<tr>
+<td>Рендер URP, стерео</td>
+<td>3–4 мс</td>
+<td>типично для RTX 3060</td>
+</tr>
+<tr>
+<td>Гаптика 1 кГц</td>
+<td>отдельный поток, ≤0,1 мс на кадр</td>
+<td>архитектурно</td>
+</tr>
+<tr>
+<td><strong>Итого</strong></td>
+<td><strong>8–11 мс</strong></td>
+<td>запас минимальный, но положительный</td>
+</tr>
+</tbody>
+</table>
+<p>Вывод: 90 FPS реальны, 72 FPS — с комфортным запасом, 30 FPS — тривиально. Но budget tight: если тащить в кадр FEM на 50 тыс. вершин или синхронно ждать физиологию, всё развалится.</p>
+<hr />
+<h2 id="6">6. Предлагаемая архитектура</h2>
+<p><img alt="Архитектура петель" src="figures/architecture.png" /></p>
+<p>Четыре независимые петли, общающиеся только через разделяемые состояния с временными метками:</p>
+<ol>
+<li><strong>Физиология — свой поток, 50 Гц.</strong> <code>AdvanceModelTime</code> по wall-clock с троттлингом; публикация витальных в Unity 10–20 Гц через lock-free очередь.</li>
+<li><strong>Биомеханика — 90–240 Гц, MuJoCo.</strong> Поза рук и инструмента; сюда же приходит поза из трекинга.</li>
+<li><strong>Мягкие ткани — 60–120 Гц, XPBD/FEM.</strong> Обновляет параметры контактной proxy-модели.</li>
+<li><strong>Гаптика — 1 кГц, отдельный поток/нативный плагин.</strong> Сила считается по proxy-модели, а не по FEM.</li>
+</ol>
+<p>Правила, без которых это не работает:
+- <strong>Никаких синхронных вызовов из рендера в физиологию.</strong> Только «прочитать последнее опубликованное состояние».
+- <strong>Интерполяция между шагами</strong> физики и физиологии для рендера (иначе рывки при 50 Гц физиологии и 90 Гц рендера).
+- <strong>Мост C++ → Unity — через C ABI + P/Invoke</strong> (<code>[DllImport]</code>), без C++-классов на границе. Для BioGears это означает свой thin-wrapper, для Pulse — готовый <code>PulseCSharp</code>.
+- <strong>Бюджет на p95, а не на среднее:</strong> просадки физиологии на событиях достигают +25 % (см. §5.1).</p>
+<hr />
+<h2 id="7">7. Перчатки, виброотклик, захват движений</h2>
+<table>
+<thead>
+<tr>
+<th>Продукт</th>
+<th>Обратная связь</th>
+<th>SDK Unity</th>
+<th>Цена (публичная)</th>
+<th>Открытость</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>bHaptics TactGlove DK3</strong></td>
+<td>вибро, 7 LRA/перчатка</td>
+<td>да, бесплатно</td>
+<td><strong>349 $</strong></td>
+<td>закрытый SDK, без подписки</td>
+</tr>
+<tr>
+<td><strong>SenseGlove Nova 2</strong></td>
+<td>force feedback, 4 магнитных тормоза, до 20 Н</td>
+<td>да</td>
+<td>5 999 €</td>
+<td>закрытый SDK</td>
+</tr>
+<tr>
+<td>HaptX G1</td>
+<td>пневматика + вибро</td>
+<td>да, <strong>по подписке</strong></td>
+<td>5 495 $ + 495 $/мес</td>
+<td>закрытый</td>
+</tr>
+<tr>
+<td>Manus Prime 3 Haptic</td>
+<td>вибро</td>
+<td>да</td>
+<td>~5 000 $</td>
+<td>закрытый</td>
+</tr>
+<tr>
+<td>Weart TouchDIVER Pro</td>
+<td>FFB + вибро + термо</td>
+<td>да</td>
+<td>5 900 €/пара</td>
+<td>SDK включён</td>
+</tr>
+<tr>
+<td>Teslasuit Glove</td>
+<td>электротактильная + FFB</td>
+<td>да</td>
+<td>в составе XR5 (~9 900 $)</td>
+<td>закрытый</td>
+</tr>
+<tr>
+<td><strong>LucidGloves / opengloves-driver</strong></td>
+<td>FFB (серво + трос) DIY</td>
+<td>через OpenVR-драйвер</td>
+<td>BOM 50–150 $</td>
+<td><strong>MIT</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Про BLE и «вибро 100–200 Гц»: минимальный connection interval BLE — 7,5 мс, практика 15–30 мс с джиттером. Поэтому поток амплитуд с частотой 100+ Гц физически не проходит. Рабочая схема: <strong>хост шлёт событие</strong> (ID эффекта + параметры), <strong>MCU локально рисует огибающую</strong> через DRV2605 (у него есть внешний триггер в обход I²C, 1–5 мс). Проводной USB-serial снимает горлышко и даёт &lt; 5 мс.</p>
+<p>Рекомендация для прототипа: <strong>Quest 3 + OpenXR/XR Hands для трекинга</strong> (трекинг — отдельно, как и задумано) + <strong>bHaptics TactGlove</strong> для вибро + <strong>DIY на ESP32/DRV2605</strong> для исследований латентности + <strong>SenseGlove Nova 2</strong> только если нужно сопротивление инструменту (для хирургии — нужно, но это этап 2).</p>
+<hr />
+<h2 id="8">8. Статьи</h2>
+<h3 id="81">8.1 Симуляция тела и физиологии в реальном времени</h3>
+<ol>
+<li>Bray A. et al. <strong>Pulse Physiology Engine: an Open-Source Software Platform for Computational Modeling of Human Medical Simulation.</strong> SN Compr. Clin. Med. 2019. <a href="https://doi.org/10.1007/s42399-019-00053-w">doi:10.1007/s42399-019-00053-w</a> — описание движка и модели валидации.</li>
+<li>Baird A. et al. <strong>BioGears: A C++ library for whole body physiology simulations.</strong> JOSS 2020. <a href="https://doi.org/10.21105/joss.02645">doi:10.21105/joss.02645</a> — архитектура и валидация BioGears.</li>
+<li>Baird A. et al. <strong>A model of anaerobic tissue perfusion during trauma.</strong> PLoS Comput Biol 2025. <a href="https://doi.org/10.1371/journal.pcbi.1012820">doi:10.1371/journal.pcbi.1012820</a> — пример валидированной модели поверх BioGears.</li>
+<li>Trifonov D. et al. <strong>Virtual patient simulations for cardiology education and research: a CircAdapt perspective.</strong> BioDiscovery 2018. <a href="https://doi.org/10.3897/biodiscovery.21.e28591">doi:10.3897/biodiscovery.21.e28591</a> — эталон real-time модели сердца.</li>
+<li>Rovati L. et al. <strong>Development and usability testing of a patient digital twin for critical care education.</strong> Front Med 2024. <a href="https://doi.org/10.3389/fmed.2023.1336897">doi:10.3389/fmed.2023.1336897</a> — методика оценки «принятия» виртуального пациента.</li>
+</ol>
+<h3 id="82">8.2 Мягкие ткани и биомеханика в реальном времени</h3>
+<ol>
+<li>Menoth Mohan D. et al. <strong>Real-Time Soft Tissue Deformation Framework for Haptic-Enabled Robotic Surgical Training in VR.</strong> Ann Biomed Eng 2026. <a href="https://doi.org/10.1007/s10439-026-04264-w">doi:10.1007/s10439-026-04264-w</a> — <strong>171 FPS на 29 754 вершинах, солвер 2 828 Гц, 0,354 мс/шаг</strong> (проверено по Crossref).</li>
+<li>Westergaard G. et al. <strong>Real-Time Haptic-Based Soft Body Suturing in Virtual Open Surgery Simulations.</strong> Computers &amp; Graphics 2026. <a href="https://doi.org/10.1016/j.cag.2025.104507">doi:10.1016/j.cag.2025.104507</a> — XPBD-шов, 50–80 FPS на 4 155 частицах; 24 хирурга оценили реализм силы лишь на 50 %.</li>
+<li>Zhang X. et al. <strong>Effective simulation of nonlinear soft tissue deformation… enhanced XPBD.</strong> Biomed Signal Process Control 2026. <a href="https://doi.org/10.1016/j.bspc.2025.108934">doi:10.1016/j.bspc.2025.108934</a>.</li>
+<li>Delbos B. et al. <strong>Review on Needle Insertion Haptic Simulation.</strong> Curr Robot Rep 2022. <a href="https://doi.org/10.1007/s43154-022-00093-6">doi:10.1007/s43154-022-00093-6</a>.</li>
+<li>Misra S., Ramesh K.T., Okamura A.M. <strong>Modeling of Tool–Tissue Interactions for Computer-Based Surgical Simulation.</strong> Presence 2008. <a href="https://doi.org/10.1162/pres.17.5.463">doi:10.1162/pres.17.5.463</a> — методологическая база выбора модели ткани.</li>
+</ol>
+<h3 id="83">8.3 Перчатки и тактильная обратная связь</h3>
+<ol>
+<li>Boutin J. et al. <strong>Smart haptic gloves for VR surgery simulation: a pilot study on external ventricular drain training.</strong> Front Robot AI 2023/2024. <a href="https://doi.org/10.3389/frobt.2023.1273631">doi:10.3389/frobt.2023.1273631</a> — 30 ординаторов, SenseGlove NOVA; зафиксирован дефицит кинемики.</li>
+<li>Shanmugam M. et al. <strong>A Comprehensive Review of Haptic Gloves.</strong> IEEE ICEARS 2023. <a href="https://doi.org/10.1109/ICEARS56392.2023.10085607">doi:10.1109/ICEARS56392.2023.10085607</a>.</li>
+<li>Bergholz M. et al. <strong>The benefits of haptic feedback in robot assisted surgery and their moderators: a meta-analysis.</strong> Sci Rep 2023. <a href="https://doi.org/10.1038/s41598-023-46641-8">doi:10.1038/s41598-023-46641-8</a>.</li>
+<li>Ferro M. et al. <strong>Deconstructing Haptic Feedback Information in Robot-Assisted Needle Insertion.</strong> IEEE Trans Haptics 2023. <a href="https://doi.org/10.1109/TOH.2023.3271224">doi:10.1109/TOH.2023.3271224</a>.</li>
+</ol>
+<h3 id="84">8.4 Задержка и частоты</h3>
+<ol>
+<li>Maciel A. et al. <strong>Using the PhysX engine for physics-based virtual surgery with force feedback.</strong> Int J Med Robot 2009. <a href="https://doi.org/10.1002/rcs.266">doi:10.1002/rcs.266</a> — канон «визуал 30 Гц, сила 1 кГц».</li>
+<li>Kaber D.B. et al. <strong>Human Performance in a VR Haptic Simulator as Influenced by Fidelity and System Latency.</strong> IEEE TSMC-A 2012. <a href="https://doi.org/10.1109/TSMCA.2012.2201466">doi:10.1109/TSMCA.2012.2201466</a>.</li>
+<li>Stauffert J.-P. et al. <strong>Latency and Cybersickness: Impact, Causes, and Measures. A Review.</strong> Front Virtual Real 2020. <a href="https://doi.org/10.3389/frvir.2020.582204">doi:10.3389/frvir.2020.582204</a> — порог motion-to-photon ≤ 20 мс.</li>
+<li>Tzolov D. et al. <strong>Impact of laparoscopic training, haptic feedback and visual haptic latency on virtual fine motor performance.</strong> Sci Rep 2025. <a href="https://doi.org/10.1038/s41598-025-18862-6">doi:10.1038/s41598-025-18862-6</a> — задержка зрения 200 мс значима, задержка гаптики — нет; рассинхрон каналов опаснее.</li>
+</ol>
+<h3 id="85-vr">8.5 Эффективность VR в обучении</h3>
+<ol>
+<li>Pettinelli N.J. et al. <strong>VR Is an Effective Tool for Learning Techniques in Arthroplasty: Systematic Review and Meta-Analysis.</strong> JAAOS Glob Res Rev 2023. <a href="https://doi.org/10.5435/JAAOSGlobal-D-23-00078">doi:10.5435/JAAOSGlobal-D-23-00078</a> — 148 обучаемых: быстрее (SMD −0,81), но по OSATS разницы нет.</li>
+<li>Rangarajan K. et al. <strong>Systematic Review of Virtual Haptics in Surgical Simulation.</strong> J Surg Educ 2020. <a href="https://doi.org/10.1016/j.jsurg.2019.09.006">doi:10.1016/j.jsurg.2019.09.006</a> — 8 РКИ, 215 участников, 6 из 8 — за гаптику.</li>
+<li>Overtoom E.M. et al. <strong>Haptic Feedback, Force Feedback, and Force-Sensing in Simulation Training for Laparoscopy.</strong> J Surg Educ 2019. <a href="https://doi.org/10.1016/j.jsurg.2018.06.008">doi:10.1016/j.jsurg.2018.06.008</a>.</li>
+<li>von Bechtolsheim F. et al. <strong>Tissue handling skills after training in VR or on a robotic system: RCT.</strong> Surg Endosc 2024. <a href="https://doi.org/10.1007/s00464-024-10842-7">doi:10.1007/s00464-024-10842-7</a> — VR-группе нужно больше повторений до proficiency.</li>
+<li>Kawashima K. et al. <strong>VR simulations in robotic surgery training: systematic review and meta-analysis.</strong> J Robot Surg 2024. <a href="https://doi.org/10.1007/s11701-024-02187-z">doi:10.1007/s11701-024-02187-z</a>.</li>
+<li>Козлов Ю.А. <strong>Метавселенная — новая реальность в хирургии.</strong> Рос. вестн. дет. хирургии 2024. <a href="https://doi.org/10.17816/psaic1774">doi:10.17816/psaic1774</a>.</li>
+<li>Шеров Р.Р. <strong>Симуляционное обучение в хирургической подготовке врачей.</strong> Бюллетень науки и практики 2026. <a href="https://doi.org/10.33619/2414-2948/122/23">doi:10.33619/2414-2948/122/23</a>.</li>
+</ol>
+<h3 id="-5">Топ-5 по влиянию на проект</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Работа</th>
+<th>Зачем</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Menoth Mohan 2026</td>
+<td>готовый числовой бенчмарк: 171 FPS / 2 828 Гц / 0,354 мс</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Bray 2019 (Pulse)</td>
+<td>самый дешёвый путь к «виртуальному пациенту» + Unity</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Boutin 2023/24</td>
+<td>единственное исследование перчаток в нейрохирургическом VR; дефицит кинемики</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Tzolov 2025</td>
+<td>требование синхронности каналов, а не только «1 кГц»</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Rangarajan 2020</td>
+<td>8 РКИ за гаптику — доказательная база для заявки</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="9">9. Риски и что не проверено</h2>
+<table>
+<thead>
+<tr>
+<th>Риск</th>
+<th>Оценка</th>
+<th>Что делать</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BioGears стагнирует (релиз дек. 2024, коммиты редкие)</td>
+<td>средне</td>
+<td>основной — Pulse, BioGears — второй</td>
+</tr>
+<tr>
+<td>Нет публичных бенчмарков Pulse/BioGears на VR-железе и в Unity</td>
+<td>высоко</td>
+<td>наш замер — первый шаг; нужен замер внутри Unity (P/Invoke + GC)</td>
+</tr>
+<tr>
+<td>Бинарный SDK BioGears не позволяет собрать мост</td>
+<td>подтверждено</td>
+<td>либо source build (1–2 ч), либо отдельный процесс</td>
+</tr>
+<tr>
+<td>Pulse Unity Asset — EULA Asset Store, не Apache</td>
+<td>подтверждено</td>
+<td>собирать обёртку из GitLab-исходников</td>
+</tr>
+<tr>
+<td>Unity Personal &lt; 200 000 $</td>
+<td>юридический</td>
+<td>планировать Pro при коммерциализации</td>
+</tr>
+<tr>
+<td>Гаптика 1 кГц в Unity на C#</td>
+<td>высоко</td>
+<td>отдельный нативный поток, не MonoBehaviour</td>
+</tr>
+<tr>
+<td>Медицинская сертификация (MDR/IEC 62304)</td>
+<td>высоко</td>
+<td>вне периметра этого этапа</td>
+</tr>
+<tr>
+<td>Часть DOI/чисел из быстрого поиска не проверена</td>
+<td>средне</td>
+<td>перед публикацией сверить по Crossref/PubMed</td>
+</tr>
+</tbody>
+</table>
+<p>Отдельно: <strong>ни одного независимого замера «Pulse/BioGears на Quest 3 / VR-железе» в открытом доступе нет.</strong> Наши цифры — десктопный Ryzen 7 8700F, один поток.</p>
+<hr />
+<h2 id="10-24">10. План следующего этапа (2–4 недели)</h2>
+<table>
+<thead>
+<tr>
+<th>Шаг</th>
+<th>Что</th>
+<th>Критерий готово</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Pulse 4.4: собрать обёртку из GitLab, поднять в Unity, прогнать сценарий, замерить мс/кадр и GC</td>
+<td>стабильные 90 FPS с физиологией в отдельном потоке</td>
+</tr>
+<tr>
+<td>2</td>
+<td>MuJoCo в Unity: официальный плагин, модель руки, контакт с инструментом</td>
+<td>120 Гц физики, &lt; 1 мс/кадр</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Прототип перчатки: ESP32 + DRV2605 + событийная модель</td>
+<td>сквозная задержка событие→вибро &lt; 30 мс, измерено</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Сведение: физиология + рука + ткань + вибро в одной сцене</td>
+<td>72 FPS на RTX 3060, p95 кадра &lt; 13,9 мс</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Отчёт по метрикам и решение go/no-go по силовой отдаче</td>
+<td>данные для выбора Nova 2 vs DIY</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="11">11. Ответы на вопросы постановки</h2>
+<table>
+<thead>
+<tr>
+<th>Вопрос</th>
+<th>Ответ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Можно ли взять BioGears и получить «симуляцию тела»?</td>
+<td><strong>Нет.</strong> BioGears и Pulse — физиология без биомеханики: они не знают позы, рук, инструментов и тканей. Как слой «виртуальный пациент» — да, и он быстрый (7,9× real-time, проверено).</td>
+</tr>
+<tr>
+<td>Нужно ли писать свой движок?</td>
+<td><strong>Для физиологии — нет</strong> (есть два Apache-2.0). <strong>Для тканей — да, небольшой</strong>: XPBD-солвер на 100–200 строк или MIT-библиотека PositionBasedDynamics. <strong>Для моста C++→Unity — да, тонкий</strong> (C ABI + P/Invoke).</td>
+</tr>
+<tr>
+<td>30+ FPS реальны?</td>
+<td><strong>Да, с запасом</strong>: физиология 12,7 % кадра, биомеханика &lt; 1 %. Риск не в скорости счёта, а в синхронизации потоков, GC в Unity и в том, что кто-то вызовет физиологию синхронно из <code>Update()</code>.</td>
+</tr>
+<tr>
+<td>Виброотклик на перчатку реализуем?</td>
+<td><strong>Да</strong>, но не «потоком 100–200 Гц»: BLE даёт 30–60 Гц с джиттером. Схема — события + локальный рендер огибающей на MCU; силовая отдача 1 кГц — только по проводу.</td>
+</tr>
+<tr>
+<td>Захват движений — отдельно?</td>
+<td><strong>Да.</strong> OpenXR + XR Hands / Leap / перчатка как источник позы; симуляция потребляет позу, но не зависит от конкретного устройства.</td>
+</tr>
+<tr>
+<td>Лицензии позволяют коммерциализацию?</td>
+<td><strong>Да</strong>, если остаться на Apache-2.0 / MIT / BSD: BioGears, Pulse, MuJoCo, MyoSuite, OpenSim, PositionBasedDynamics, PhysX 5, CHAI3D, ArtiSynth. Исключить: SOFA (LGPL-2.1), OpenCMISS (MPL/GPL/LGPL), HumMod (без лицензии).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="12">12. Как воспроизвести</h2>
+<pre><code>research/
+├── REPORT.md                     — этот отчёт
+├── bench-biogears/               — BioGears: запуск и метрики
+│   ├── bench.cpp                 — C++-обвязка (не собирается из бинарного SDK, см. §5.1)
+│   ├── CMakeLists.txt
+│   ├── parse_log.py              — разбор лога bg-cli -&gt; RTF, мс/шаг, бюджет кадра
+│   └── rtf_anesthesia.csv        — сырые данные замера
+├── bench-mujoco/
+│   └── mujoco_bench.py           — стоимость шага для моделей с мышцами
+└── figures/                      — графики и схема
+</code></pre>
+<p>Запуск BioGears (без прав администратора):</p>
+<pre><code class="language-powershell"># 1) скачать установщик
+#    https://github.com/BioGearsEngine/core/releases/download/8.2.0/Biogears-8.2.0-win64-Release.exe
+# 2) распаковать payload (7-Zip понимает NSIS)
+&amp; &quot;C:\Program Files\7-Zip\7z.exe&quot; x Biogears-8.2.0-win64-Release.exe -oBG -y
+# 3) прогнать сценарий (рабочий каталог — BG\bin)
+cd BG\bin
+.\bg-cli.exe Scenario .\Scenarios\AnesthesiaMachine\AnesthesiaInduction_Demo.xml
+# 4) метрики
+python ..\..\bench-biogears\parse_log.py .\Scenarios\AnesthesiaMachine\AnesthesiaInduction_Demo.log --png rtf.png
+</code></pre>
+<p>Сборка BioGears из исходников и мост на C++:</p>
+<pre><code class="language-powershell"># из корня репозитория: vcpkg -&gt; XSD 4.0 -&gt; CMake (VS 2022) -&gt; bg-cli
+.\tools\build-biogears.ps1
+# затем bench.cpp собирается против build/biogears-build (пути — в research/bench-biogears/README.md)
+</code></pre>
+<p>Альтернатива без vcpkg — контейнер (не проверялся): <code>docker build -f docker/Dockerfile -t biogears:8.2 .</code></p>
+<p>Запуск MuJoCo-бенчмарка:</p>
+<pre><code class="language-powershell">pip install mujoco myo-sim==0.2.5
+python bench-mujoco\mujoco_bench.py &lt;myosuite-main&gt; &lt;site-packages&gt;\myo_sim
+</code></pre>
+</main></body></html>

@@ -1,0 +1,18 @@
+# Conan 2 — альтернатива vcpkg (не требуется, если есть vcpkg).
+# Проверено: пакеты существуют в ConanCenter; dirent в CCI нет — он header-only,
+# кладём в vendor/ или используем vcpkg-порт.
+#
+# Установка:
+#   conan install . --output-folder=build/conan --build=missing -s build_type=Release -s arch=x86_64
+#   cmake --preset conan-release   (или -DCMAKE_TOOLCHAIN_FILE=build/conan/conan_toolchain.cmake)
+
+[requires]
+eigen/3.4.0
+xerces-c/3.2.5
+
+[generators]
+CMakeDeps
+CMakeToolchain
+
+[layout]
+cmake_layout

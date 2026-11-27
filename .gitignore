@@ -1,0 +1,91 @@
+# --- BioGears / C++ build artifacts -----------------------------------------
+build/
+.build/
+out/
+bin/
+obj/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+*.sln
+*.vcxproj*
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.a
+*.dll
+*.so
+*.dylib
+*.exe
+*.msi
+*.app/
+
+# --- vcpkg / conan -----------------------------------------------------------
+vcpkg_installed/
+vcpkg-manifest-install.log
+conanbuildinfo.*
+conaninfo.txt
+graph_info.json
+build/Release/
+build/Debug/
+
+# --- сторонние исходники и тулчейн (скачиваются скриптами) -------------------
+.tools/
+vendor/
+third_party/
+
+# --- данные BioGears (сотни МБ, скачиваются из релиза) -----------------------
+biogears-src/
+biogears-build/
+biogears-install/
+BG/
+*.tar.gz
+*.tar.z
+*.zip
+*.7z
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# --- редакторы / ОС ----------------------------------------------------------
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# --- логи и временные файлы --------------------------------------------------
+*.log
+!research/**/fixtures/*.log
+tmp/
+temp/
+*.tmp
+*.bak
+
+# --- секреты -----------------------------------------------------------------
+.env
+*.pem
+*.pfx
+secrets/
+
+# --- Unity (на будущее; проект Unity будет отдельным каталогом) --------------
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+*.csproj
+*.unityproj

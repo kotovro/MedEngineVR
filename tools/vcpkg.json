@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "medenginevr-biogears",
+  "version": "0.1.0",
+  "description": "Зависимости для сборки BioGears 8.x из исходников (C++). CodeSynthesis XSD в vcpkg нет — качается скриптом tools/get-xsd.ps1.",
+  "homepage": "https://github.com/BioGearsEngine/core",
+  "license": "Apache-2.0",
+  "dependencies": [
+    "eigen3",
+    "xerces-c",
+    "dirent"
+  ]
+}
