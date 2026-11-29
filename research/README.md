@@ -15,6 +15,7 @@
 | **[COMPETITORS.md](COMPETITORS.md)** | MEDVR (medvr.pro) и ASCLEPIA (СГМУ): продукты и стек |
 | **[PARTNER_VGMU.md](PARTNER_VGMU.md)** | ВГМУ им. Бурденко как партнёр: что даёт, как заходить, KPI пилота |
 | **[READING_LIST.md](READING_LIST.md)** | что прочитать лично: ВГМУ, Саратов, продукты, план на 14 дней |
+| **[THESIS_PLAN.md](THESIS_PLAN.md)** | как вытащить магистерскую: тема, структура, эксперимент, план на 12 мес |
 | `figures/` | графики: скорость BioGears, стоимость шага, схема петель |
 
 ## Главные числа
