@@ -13,6 +13,7 @@
 | **[MUJOCO.md](MUJOCO.md)** | что MuJoCo умеет/не умеет, зависимости, свой vs официальный Unity-плагин |
 | **[MEDPO.md](MEDPO.md)** | регистрация как медицинское ПО в РФ |
 | **[COMPETITORS.md](COMPETITORS.md)** | MEDVR (medvr.pro) и ASCLEPIA (СГМУ): продукты и стек |
+| **[PARTNER_VGMU.md](PARTNER_VGMU.md)** | ВГМУ им. Бурденко как партнёр: что даёт, как заходить, KPI пилота |
 | `figures/` | графики: скорость BioGears, стоимость шага, схема петель |
 
 ## Главные числа
