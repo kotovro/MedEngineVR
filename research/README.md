@@ -12,6 +12,7 @@
 | **[MATRIX.md](MATRIX.md)** | матрица: движок × перчатки × способ исполнения |
 | **[MUJOCO.md](MUJOCO.md)** | что MuJoCo умеет/не умеет, зависимости, свой vs официальный Unity-плагин |
 | **[MEDPO.md](MEDPO.md)** | регистрация как медицинское ПО в РФ |
+| **[COMPETITORS.md](COMPETITORS.md)** | MEDVR (medvr.pro) и ASCLEPIA (СГМУ): продукты и стек |
 | `figures/` | графики: скорость BioGears, стоимость шага, схема петель |
 
 ## Главные числа

@@ -13,6 +13,7 @@ VR-тренажёр хирургии: симуляция человеческо�
 | [research/MATRIX.md](research/MATRIX.md) | матрица: движок × перчатки × способ исполнения |
 | [research/MUJOCO.md](research/MUJOCO.md) | что MuJoCo умеет/не умеет, зависимости, свой vs официальный Unity-плагин |
 | [research/MEDPO.md](research/MEDPO.md) | регистрация как медицинское ПО в РФ: когда нужно и что потребуется |
+| [research/COMPETITORS.md](research/COMPETITORS.md) | MEDVR (medvr.pro) и ASCLEPIA (СГМУ): продукты и стек |
 
 ## Главные числа
 
